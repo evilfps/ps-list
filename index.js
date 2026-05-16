@@ -96,6 +96,95 @@ const resolveExecutablePath = (operatingSystemPlatform, processId, commandLine) 
 	return extractExecutablePath(commandLine);
 };
 
+const splitCommandLine = commandLine => {
+	const arguments_ = [];
+	let currentArgument = '';
+	let quoteCharacter;
+
+	for (const character of commandLine) {
+		if (quoteCharacter) {
+			if (character === quoteCharacter) {
+				quoteCharacter = undefined;
+			} else {
+				currentArgument += character;
+			}
+
+			continue;
+		}
+
+		if (character === '"' || character === '\'') {
+			quoteCharacter = character;
+			continue;
+		}
+
+		if (/\s/.test(character)) {
+			if (currentArgument) {
+				arguments_.push(currentArgument);
+				currentArgument = '';
+			}
+
+			continue;
+		}
+
+		currentArgument += character;
+	}
+
+	if (currentArgument) {
+		arguments_.push(currentArgument);
+	}
+
+	return arguments_;
+};
+
+const stripExecutableFromCommandLine = (commandLine, executablePath) => {
+	const trimmedCommandLine = commandLine.trim();
+	if (!trimmedCommandLine) {
+		return '';
+	}
+
+	if (executablePath) {
+		for (const executablePrefix of [`"${executablePath}"`, executablePath]) {
+			if (trimmedCommandLine === executablePrefix) {
+				return '';
+			}
+
+			if (trimmedCommandLine.startsWith(`${executablePrefix} `)) {
+				return trimmedCommandLine.slice(executablePrefix.length).trim();
+			}
+		}
+	}
+
+	const [, ...arguments_] = splitCommandLine(trimmedCommandLine);
+	return arguments_.join(' ');
+};
+
+const readLinuxProcessArguments = processId => {
+	const commandLine = fs.readFileSync(`/proc/${processId}/cmdline`, 'utf8');
+	const commandLineParts = commandLine.split('\0');
+
+	if (commandLineParts.at(-1) === '') {
+		commandLineParts.pop();
+	}
+
+	return commandLineParts.slice(1);
+};
+
+const parseProcessArguments = ({operatingSystemPlatform, processId, commandLine, executablePath}) => {
+	if (!commandLine) {
+		return [];
+	}
+
+	if (operatingSystemPlatform === 'linux' && processId) {
+		try {
+			return readLinuxProcessArguments(processId);
+		} catch {
+			// Continue to command-line parsing
+		}
+	}
+
+	return splitCommandLine(stripExecutableFromCommandLine(commandLine, executablePath));
+};
+
 // Parse and validate numeric field with fallback
 const parseNumericField = (fieldValue, parserFunction = Number.parseInt, defaultValue = 0) => {
 	if (!fieldValue) {
@@ -127,6 +216,12 @@ const parseProcessFields = ({processId, parentProcessId, userId, cpuUsage, memor
 
 	// Resolve executable path from command line
 	const resolvedExecutablePath = resolveExecutablePath(process.platform, parsedProcessId, command);
+	const processArguments = parseProcessArguments({
+		operatingSystemPlatform: process.platform,
+		processId: parsedProcessId,
+		commandLine: command,
+		executablePath: resolvedExecutablePath,
+	});
 
 	// Derive process name: prefer basename of path, fallback to command name
 	const derivedProcessName = resolvedExecutablePath ? path.basename(resolvedExecutablePath) : (commandName || '');
@@ -139,6 +234,7 @@ const parseProcessFields = ({processId, parentProcessId, userId, cpuUsage, memor
 		memory: parsedMemoryUsagePercentage,
 		name: derivedProcessName,
 		path: resolvedExecutablePath,
+		args: processArguments,
 		startTime: makeStartTime(startTimeString),
 		cmd: command || '',
 	};

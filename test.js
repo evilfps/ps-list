@@ -26,6 +26,7 @@ test('main', async t => {
 	if (!isWindows) {
 		t.true(list.every(x =>
 			typeof x.cmd === 'string'
+			&& Array.isArray(x.args)
 			&& typeof x.cpu === 'number'
 			&& typeof x.memory === 'number'
 			&& (typeof x.uid === 'number' || x.uid === undefined)
@@ -53,7 +54,7 @@ test('main', async t => {
 });
 
 test('custom binary', async t => {
-	const arguments_ = ['./fixtures/sleep-forever.js', 'arg1', 'arg2'];
+	const arguments_ = ['./fixtures/sleep-forever.js', 'arg with spaces', String.raw`arg\with\slashes`];
 	const sleepForever = childProcess.spawn(nodeBinaryName, arguments_);
 
 	const list = await psList();
@@ -68,6 +69,7 @@ test('custom binary', async t => {
 
 	if (!isWindows) {
 		t.is(record.cmd, `${nodeBinaryName} ${arguments_.join(' ')}`);
+		t.deepEqual(record.args, arguments_);
 		t.is(record.uid, process.getuid());
 		// Path can be empty (relative command) or absolute (CI environments)
 		t.true(typeof record.path === 'string', 'Path should be a string');
